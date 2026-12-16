@@ -1,58 +1,38 @@
-import supabase from "../database.js";
+import { query, queryRows, queryOne, queryCount } from "../database.js";
 
 export async function getDBPendingRequests() {
-  const { data, error } = await supabase
-    .from("song_request")
-    .select("*")
-    .eq("status", "pending")
-    .order("create_time", { ascending: true });
-  if (error) throw error;
-  return data;
+  return queryRows(
+    "SELECT * FROM song_request WHERE status = 'pending' ORDER BY create_time ASC"
+  );
 }
 
 export async function getDBRequestsByRequester(twitchId) {
-  const { data, error } = await supabase
-    .from("song_request")
-    .select("*")
-    .eq("requester_twitch_id", twitchId)
-    .order("create_time", { ascending: false });
-  if (error) throw error;
-  return data;
+  return queryRows(
+    "SELECT * FROM song_request WHERE requester_twitch_id = $1 ORDER BY create_time DESC",
+    [twitchId]
+  );
 }
 
 export async function getDBAllRequests({ status } = {}) {
-  let query = supabase
-    .from("song_request")
-    .select("*")
-    .order("create_time", { ascending: false });
   if (status) {
-    query = query.eq("status", status);
+    return queryRows(
+      "SELECT * FROM song_request WHERE status = $1 ORDER BY create_time DESC",
+      [status]
+    );
   }
-  const { data, error } = await query;
-  if (error) throw error;
-  return data;
+  return queryRows("SELECT * FROM song_request ORDER BY create_time DESC");
 }
 
 export async function getDBRequestById(id) {
-  const { data, error } = await supabase
-    .from("song_request")
-    .select("*")
-    .eq("id", id)
-    .maybeSingle();
-  if (error) throw error;
-  return data;
+  return queryOne("SELECT * FROM song_request WHERE id = $1 LIMIT 1", [id]);
 }
 
 export async function getDBPendingRequestByRepertoireId(repertoireId) {
   if (!repertoireId) return null;
-  const { data, error } = await supabase
-    .from("song_request")
-    .select("*")
-    .eq("repertoire_id", repertoireId)
-    .eq("status", "pending")
-    .maybeSingle();
-  if (error) throw error;
-  return data;
+  return queryOne(
+    "SELECT * FROM song_request WHERE repertoire_id = $1 AND status = 'pending' LIMIT 1",
+    [repertoireId]
+  );
 }
 
 export async function createDBRequest({
@@ -64,65 +44,51 @@ export async function createDBRequest({
   requester_display_name,
   source,
 }) {
-  const { data, error } = await supabase
-    .from("song_request")
-    .insert({
-      repertoire_id: repertoire_id ?? null,
+  // 撞到 song_request_pending_unique 時 pg 會丟出 code '23505'，
+  // controller 的 isUniqueViolation() 靠這個碼回 409。
+  return queryOne(
+    `INSERT INTO song_request
+       (repertoire_id, song_title, singer, requester_twitch_id,
+        requester_login, requester_display_name, source)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     RETURNING *`,
+    [
+      repertoire_id ?? null,
       song_title,
-      singer: singer ?? "",
+      singer ?? "",
       requester_twitch_id,
       requester_login,
       requester_display_name,
-      source: source ?? "web",
-    })
-    .select()
-    .single();
-  if (error) throw error;
-  return data;
+      source ?? "web",
+    ]
+  );
 }
 
 export async function updateDBRequestChatNotified(id, { sent, dropReason }) {
-  const { error } = await supabase
-    .from("song_request")
-    .update({ chat_notified: sent, chat_drop_reason: dropReason })
-    .eq("id", id);
-  if (error) throw error;
+  await query(
+    "UPDATE song_request SET chat_notified = $1, chat_drop_reason = $2 WHERE id = $3",
+    [sent, dropReason, id]
+  );
 }
 
 export async function approveDBRequest(id, { song_list_id }) {
-  const { data, error } = await supabase
-    .from("song_request")
-    .update({
-      status: "approved",
-      decided_time: new Date().toISOString(),
-      song_list_id,
-    })
-    .eq("id", id)
-    .select();
-  if (error) throw error;
-  return data.length;
+  return queryCount(
+    `UPDATE song_request
+        SET status = 'approved', decided_time = now(), song_list_id = $1
+      WHERE id = $2`,
+    [song_list_id, id]
+  );
 }
 
 export async function rejectDBRequest(id, { reason }) {
-  const { data, error } = await supabase
-    .from("song_request")
-    .update({
-      status: "rejected",
-      decided_time: new Date().toISOString(),
-      reject_reason: reason ?? null,
-    })
-    .eq("id", id)
-    .select();
-  if (error) throw error;
-  return data.length;
+  return queryCount(
+    `UPDATE song_request
+        SET status = 'rejected', decided_time = now(), reject_reason = $1
+      WHERE id = $2`,
+    [reason ?? null, id]
+  );
 }
 
 export async function deleteDBRequest(id) {
-  const { data, error } = await supabase
-    .from("song_request")
-    .delete()
-    .eq("id", id)
-    .select();
-  if (error) throw error;
-  return data.length;
+  return queryCount("DELETE FROM song_request WHERE id = $1", [id]);
 }
