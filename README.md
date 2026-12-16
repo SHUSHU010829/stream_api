@@ -24,7 +24,51 @@
 | `TWITCH_BOT_USERNAME` / `TWITCH_PASSWORD` / `TWITCH_CHANNEL` | | Twitch 聊天室通知，任一留空則自動停用 |
 | `TWITCH_CHAT_ENABLED` | | 設成 `false` 可強制關閉聊天室通知 |
 
-建表請執行 `schema.sql`。
+建表請執行 `schema.sql`：
+
+```bash
+psql "$DATABASE_URL" -f schema.sql
+```
+
+---
+
+## 從 Supabase 升到 Neon 的更新步驟
+
+這版把資料層從 `@supabase/supabase-js` 換成 `pg`，**相依套件有變動**，所以更新時一定要重跑安裝：
+
+```bash
+git pull
+```
+
+```bash
+npm install
+```
+
+接著把 `.env` 裡的 `SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY` 兩行刪掉，改成 Neon 的連線字串：
+
+```bash
+DATABASE_URL=postgresql://USER:PASSWORD@ep-xxxx-pooler.<region>.aws.neon.tech/neondb?sslmode=require
+```
+
+最後重啟服務（依你的管理方式擇一）：
+
+```bash
+pm2 restart stream-api
+```
+
+```bash
+sudo systemctl restart stream-api
+```
+
+確認有起來：
+
+```bash
+curl -s localhost:${PORT:-5001}/songList/active
+```
+
+讀不到資料時先看 `DATABASE_URL` 是不是漏了結尾的 `?sslmode=require`。
+
+> Neon 的 compute 閒置約 5 分鐘會自動休眠，休眠後的第一個請求會多個幾百毫秒喚醒時間，之後恢復正常。直播中有持續流量時不會遇到。
 
 ---
 
