@@ -5,7 +5,26 @@
 ## 技術棧
 
 - Express.js
-- SQLite (better-sqlite3)
+- PostgreSQL（Neon）+ [`pg`](https://node-postgres.com/)
+
+---
+
+## 環境變數
+
+複製 `.env.example` 成 `.env` 後填入。
+
+| 變數 | 必填 | 說明 |
+|------|------|------|
+| `DATABASE_URL` | ✅ | Neon 的 Postgres 連線字串，用 `-pooler` 那組，結尾要有 `?sslmode=require` |
+| `PG_POOL_MAX` | | connection pool 上限，預設 `5` |
+| `PORT` | | 監聽埠，預設 `5001` |
+| `ALLOWED_ORIGINS` | | CORS 白名單，逗號分隔，預設 `*` |
+| `ADMIN_API_KEY` | | 歌單寫入與點歌審核的密鑰（未設定＝不驗證，只適合本機） |
+| `CLIENT_API_KEY` | | 留言板與前台送出點歌的密鑰（未設定＝不驗證） |
+| `TWITCH_BOT_USERNAME` / `TWITCH_PASSWORD` / `TWITCH_CHANNEL` | | Twitch 聊天室通知，任一留空則自動停用 |
+| `TWITCH_CHAT_ENABLED` | | 設成 `false` 可強制關閉聊天室通知 |
+
+建表請執行 `schema.sql`。
 
 ---
 

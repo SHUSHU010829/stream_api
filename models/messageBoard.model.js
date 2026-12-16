@@ -1,15 +1,10 @@
-import supabase from "../database.js";
+import { query, queryRows } from "../database.js";
 
 export async function getDBAllMsg() {
-  const { data, error } = await supabase.from("message_board").select("*");
-  if (error) throw error;
-  return data;
+  return queryRows("SELECT * FROM message_board");
 }
 
 export async function createDBMsg(content) {
-  const { error } = await supabase
-    .from("message_board")
-    .insert({ message: content });
-  if (error) throw error;
+  await query("INSERT INTO message_board (message) VALUES ($1)", [content]);
   return getDBAllMsg();
 }

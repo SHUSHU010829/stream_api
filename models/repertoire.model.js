@@ -1,111 +1,115 @@
-import supabase from "../database.js";
+import {
+  queryRows,
+  queryOne,
+  queryCount,
+  withTransaction,
+  buildUpdateSet,
+} from "../database.js";
 
-const REPERTOIRE_WITH_CATEGORIES_SELECT =
-  "*, song_repertoire_category(song_category(*))";
+const CATEGORY_UPDATABLE = ["dimension", "slug", "label", "sort_order"];
+const REPERTOIRE_UPDATABLE = [
+  "song_title",
+  "singer",
+  "note",
+  "status",
+  "sort_order",
+];
 
-function flattenCategories(row) {
-  const { song_repertoire_category, ...rest } = row;
-  return {
-    ...rest,
-    categories: (song_repertoire_category ?? []).map((r) => r.song_category),
-  };
-}
+// 取代原本 supabase-js 的巢狀 select "*, song_repertoire_category(song_category(*))"，
+// 用 LEFT JOIN + json_agg 直接組出 { ...曲目欄位, categories: [分類...] }。
+// create_time 這裡手動轉成 JS Date.toJSON() 的格式，巢狀分類的時間欄位才會跟
+// 外層（由 pg 轉成 Date 再序列化）長得一樣。
+const REPERTOIRE_WITH_CATEGORIES = `
+  SELECT r.*,
+         COALESCE(
+           json_agg(
+             json_build_object(
+               'id', c.id,
+               'create_time', to_char(c.create_time AT TIME ZONE 'UTC',
+                                      'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+               'dimension', c.dimension,
+               'slug', c.slug,
+               'label', c.label,
+               'sort_order', c.sort_order
+             )
+             ORDER BY c.dimension, c.sort_order, c.id
+           ) FILTER (WHERE c.id IS NOT NULL),
+           '[]'::json
+         ) AS categories
+    FROM song_repertoire r
+    LEFT JOIN song_repertoire_category rc ON rc.repertoire_id = r.id
+    LEFT JOIN song_category c ON c.id = rc.category_id
+`;
 
 // ---- 分類 ----
 
 export async function getDBCategories() {
-  const { data, error } = await supabase
-    .from("song_category")
-    .select("*")
-    .order("dimension", { ascending: true })
-    .order("sort_order", { ascending: true });
-  if (error) throw error;
-  return data;
+  return queryRows(
+    "SELECT * FROM song_category ORDER BY dimension ASC, sort_order ASC"
+  );
 }
 
 export async function createDBCategory({ dimension, slug, label, sort_order }) {
-  const { data, error } = await supabase
-    .from("song_category")
-    .insert({ dimension, slug, label, sort_order: sort_order ?? 0 })
-    .select()
-    .single();
-  if (error) throw error;
-  return data;
+  return queryOne(
+    `INSERT INTO song_category (dimension, slug, label, sort_order)
+     VALUES ($1, $2, $3, $4)
+     RETURNING *`,
+    [dimension, slug, label, sort_order ?? 0]
+  );
 }
 
 export async function updateDBCategory(id, updates) {
-  const { data, error } = await supabase
-    .from("song_category")
-    .update(updates)
-    .eq("id", id)
-    .select();
-  if (error) throw error;
-  return data.length;
+  const set = buildUpdateSet(updates, CATEGORY_UPDATABLE);
+  if (!set) return 0;
+
+  return queryCount(
+    `UPDATE song_category SET ${set.sql} WHERE id = $${set.nextIndex}`,
+    [...set.values, id]
+  );
 }
 
 export async function deleteDBCategory(id) {
-  const { data, error } = await supabase
-    .from("song_category")
-    .delete()
-    .eq("id", id)
-    .select();
-  if (error) throw error;
-  return data.length;
+  return queryCount("DELETE FROM song_category WHERE id = $1", [id]);
 }
 
 export async function getDBCategoriesBySlugs(slugs) {
   if (!slugs || slugs.length === 0) return [];
-  const { data, error } = await supabase
-    .from("song_category")
-    .select("*")
-    .in("slug", slugs);
-  if (error) throw error;
-  return data;
+  return queryRows("SELECT * FROM song_category WHERE slug = ANY($1::text[])", [
+    slugs,
+  ]);
 }
 
 // ---- 曲庫 ----
 
 export async function getDBRepertoireList({ includeAll = false } = {}) {
-  let query = supabase
-    .from("song_repertoire")
-    .select(REPERTOIRE_WITH_CATEGORIES_SELECT)
-    .order("sort_order", { ascending: true })
-    .order("id", { ascending: true });
-  if (!includeAll) {
-    query = query.eq("status", 1);
-  }
-  const { data, error } = await query;
-  if (error) throw error;
-  return data.map(flattenCategories);
+  const where = includeAll ? "" : "WHERE r.status = 1";
+  return queryRows(
+    `${REPERTOIRE_WITH_CATEGORIES} ${where}
+     GROUP BY r.id
+     ORDER BY r.sort_order ASC, r.id ASC`
+  );
 }
 
 export async function getDBRepertoireById(id) {
-  const { data, error } = await supabase
-    .from("song_repertoire")
-    .select(REPERTOIRE_WITH_CATEGORIES_SELECT)
-    .eq("id", id)
-    .maybeSingle();
-  if (error) throw error;
-  return data ? flattenCategories(data) : null;
+  return queryOne(
+    `${REPERTOIRE_WITH_CATEGORIES} WHERE r.id = $1 GROUP BY r.id`,
+    [id]
+  );
 }
 
-async function setRepertoireCategories(repertoireId, categoryIds) {
-  const { error: deleteError } = await supabase
-    .from("song_repertoire_category")
-    .delete()
-    .eq("repertoire_id", repertoireId);
-  if (deleteError) throw deleteError;
+async function setRepertoireCategories(client, repertoireId, categoryIds) {
+  await client.query(
+    "DELETE FROM song_repertoire_category WHERE repertoire_id = $1",
+    [repertoireId]
+  );
 
   if (!categoryIds || categoryIds.length === 0) return;
 
-  const rows = categoryIds.map((categoryId) => ({
-    repertoire_id: repertoireId,
-    category_id: categoryId,
-  }));
-  const { error: insertError } = await supabase
-    .from("song_repertoire_category")
-    .insert(rows);
-  if (insertError) throw insertError;
+  await client.query(
+    `INSERT INTO song_repertoire_category (repertoire_id, category_id)
+     SELECT $1, unnest($2::bigint[])`,
+    [repertoireId, categoryIds]
+  );
 }
 
 export async function createDBRepertoire({
@@ -114,55 +118,58 @@ export async function createDBRepertoire({
   note,
   category_ids,
 }) {
-  const { data, error } = await supabase
-    .from("song_repertoire")
-    .insert({ song_title, singer: singer ?? "", note: note ?? null })
-    .select()
-    .single();
-  if (error) throw error;
+  const created = await withTransaction(async (client) => {
+    const { rows } = await client.query(
+      `INSERT INTO song_repertoire (song_title, singer, note)
+       VALUES ($1, $2, $3)
+       RETURNING *`,
+      [song_title, singer ?? "", note ?? null]
+    );
 
-  if (category_ids && category_ids.length > 0) {
-    await setRepertoireCategories(data.id, category_ids);
-  }
+    if (category_ids && category_ids.length > 0) {
+      await setRepertoireCategories(client, rows[0].id, category_ids);
+    }
 
-  return getDBRepertoireById(data.id);
+    return rows[0];
+  });
+
+  return getDBRepertoireById(created.id);
 }
 
 export async function updateDBRepertoire(id, updates) {
   const { category_ids, ...fields } = updates;
 
-  if (Object.keys(fields).length > 0) {
-    const { data, error } = await supabase
-      .from("song_repertoire")
-      .update({ ...fields, update_time: new Date().toISOString() })
-      .eq("id", id)
-      .select();
-    if (error) throw error;
-    if (data.length === 0) return 0;
-  }
+  return withTransaction(async (client) => {
+    const set = buildUpdateSet(fields, REPERTOIRE_UPDATABLE);
 
-  if (category_ids !== undefined) {
-    await setRepertoireCategories(id, category_ids);
-  }
+    if (set) {
+      const { rowCount } = await client.query(
+        `UPDATE song_repertoire
+            SET ${set.sql}, update_time = now()
+          WHERE id = $${set.nextIndex}`,
+        [...set.values, id]
+      );
+      if (rowCount === 0) return 0;
+    }
 
-  return 1;
+    if (category_ids !== undefined) {
+      await setRepertoireCategories(client, id, category_ids);
+    }
+
+    return 1;
+  });
 }
 
 export async function deleteDBRepertoire(id) {
   // 軟刪除：將 status 設為 0 (下架)
-  const { data, error } = await supabase
-    .from("song_repertoire")
-    .update({ status: 0, update_time: new Date().toISOString() })
-    .eq("id", id)
-    .select();
-  if (error) throw error;
-  return data.length;
+  return queryCount(
+    "UPDATE song_repertoire SET status = 0, update_time = now() WHERE id = $1",
+    [id]
+  );
 }
 
 export async function importDBRepertoire(songs) {
-  const allSlugs = [
-    ...new Set(songs.flatMap((s) => s.category_slugs ?? [])),
-  ];
+  const allSlugs = [...new Set(songs.flatMap((s) => s.category_slugs ?? []))];
   const categories = await getDBCategoriesBySlugs(allSlugs);
   const idBySlug = new Map(categories.map((c) => [c.slug, c.id]));
 
