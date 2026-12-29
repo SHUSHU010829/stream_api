@@ -15,7 +15,7 @@
 
 | 變數 | 必填 | 說明 |
 |------|------|------|
-| `DATABASE_URL` | ✅ | Neon 的 Postgres 連線字串，用 `-pooler` 那組，結尾要有 `?sslmode=require` |
+| `DATABASE_URL` | ✅ | Neon 的 Postgres 連線字串，用 `-pooler` 那組，結尾要有 `?sslmode=verify-full` |
 | `PG_POOL_MAX` | | connection pool 上限，預設 `5` |
 | `PORT` | | 監聽埠，預設 `5001` |
 | `ALLOWED_ORIGINS` | | CORS 白名單，逗號分隔，預設 `*` |
@@ -47,7 +47,7 @@ npm install
 接著把 `.env` 裡的 `SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY` 兩行刪掉，改成 Neon 的連線字串：
 
 ```bash
-DATABASE_URL=postgresql://USER:PASSWORD@ep-xxxx-pooler.<region>.aws.neon.tech/neondb?sslmode=require
+DATABASE_URL=postgresql://USER:PASSWORD@ep-xxxx-pooler.<region>.aws.neon.tech/neondb?sslmode=verify-full
 ```
 
 最後重啟服務（依你的管理方式擇一）：
@@ -66,7 +66,7 @@ sudo systemctl restart stream-api
 curl -s localhost:${PORT:-5001}/songList/active
 ```
 
-讀不到資料時先看 `DATABASE_URL` 是不是漏了結尾的 `?sslmode=require`。
+讀不到資料時先看 `DATABASE_URL` 是不是漏了結尾的 `?sslmode=verify-full`。
 
 > Neon 的 compute 閒置約 5 分鐘會自動休眠，休眠後的第一個請求會多個幾百毫秒喚醒時間，之後恢復正常。直播中有持續流量時不會遇到。
 
