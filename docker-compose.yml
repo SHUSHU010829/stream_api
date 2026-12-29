@@ -1,0 +1,15 @@
+services:
+  stream_api:
+    build: .
+    container_name: stream_api
+    env_file: .env
+    restart: unless-stopped
+    networks: [web]
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  web:
+    external: true
+    name: bibi-bot_web

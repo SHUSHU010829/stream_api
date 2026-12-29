@@ -43,3 +43,6 @@ package-lock.json
 *.db
 *.db-wal
 *.db-shm
+
+# compose 設定，不需要進 image
+docker-compose.yml
