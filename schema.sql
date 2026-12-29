@@ -1,5 +1,5 @@
--- Supabase (PostgreSQL) Schema
--- 在 Supabase SQL Editor 執行此檔案來建表
+-- PostgreSQL Schema（目前跑在 Neon）
+-- 在 Neon SQL Editor，或用 psql "$DATABASE_URL" -f schema.sql 執行此檔案來建表
 
 CREATE TABLE IF NOT EXISTS song_list (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
