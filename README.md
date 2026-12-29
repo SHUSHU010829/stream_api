@@ -32,39 +32,39 @@ psql "$DATABASE_URL" -f schema.sql
 
 ---
 
-## 從 Supabase 升到 Neon 的更新步驟
+## 部署（Docker Compose）
 
-這版把資料層從 `@supabase/supabase-js` 換成 `pg`，**相依套件有變動**，所以更新時一定要重跑安裝：
+服務以 Docker Compose 跑在 VPS 上，`docker-compose.yml` 就在本目錄，只定義 `stream_api` 一個服務。
+
+**前置條件**：外部網路 `bibi-bot_web` 必須已存在（由 `bibi-bot` 那套 compose 建立），Caddy 透過它反向代理進來。網路不存在時 `docker compose up` 會以
+`network bibi-bot_web declared as external, but could not be found` 失敗。
+
+更新部署：
 
 ```bash
 git pull
 ```
 
 ```bash
-npm install
+docker compose up -d --build stream_api
 ```
 
-接著把 `.env` 裡的 `SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY` 兩行刪掉，改成 Neon 的連線字串：
+`npm install` 在 build 過程中於容器內執行，**主機不需要安裝 node 或 npm**。帶上服務名可避免動到同一台機器上的其他容器。
+
+環境變數來自同目錄的 `.env`（compose 的 `env_file`）。該檔不進版控，也不會被 `COPY` 進 image（`.dockerignore` 已排除）。
+改完 `.env` 要重新建立容器才會生效 —— `docker restart` 沿用舊的環境變數快照，是不夠的。
+
+驗證：
 
 ```bash
-DATABASE_URL=postgresql://USER:PASSWORD@ep-xxxx-pooler.<region>.aws.neon.tech/neondb?sslmode=verify-full
-```
-
-最後重啟服務（依你的管理方式擇一）：
-
-```bash
-pm2 restart stream-api
+docker logs --tail 50 stream_api
 ```
 
 ```bash
-sudo systemctl restart stream-api
+docker exec stream_api node -e "const p=process.env.PORT||5001;fetch('http://localhost:'+p+'/songList/active').then(r=>r.text()).then(console.log).catch(e=>console.log('ERR',e.message))"
 ```
 
-確認有起來：
-
-```bash
-curl -s localhost:${PORT:-5001}/songList/active
-```
+看到 `[INFO] Server is start running` 且第二行讀得到歌單就成功了。容器沒有對外發布埠，只在 docker 網路內由 Caddy 代理，所以從主機直接 `curl localhost:<PORT>` 不會通；base image 是 `node:22-slim`，沒有 `curl` 和 `wget`，所以用 `node -e` 搭配內建的 `fetch`。
 
 讀不到資料時先看 `DATABASE_URL` 是不是漏了結尾的 `?sslmode=verify-full`。
 
